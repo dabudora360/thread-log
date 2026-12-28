@@ -1,8 +1,8 @@
 name: Collect
 
+# Manual fallback only. Scheduled collection runs on Cloudflare
+# (daily 05:17 JST) because the source blocks GitHub Actions IPs.
 on:
-  schedule:
-    - cron: "17 */6 * * *"
   workflow_dispatch:
 
 permissions:
