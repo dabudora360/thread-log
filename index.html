@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Thread Log</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    background: #fff;
+    color: #222;
+    line-height: 1.6;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid #ddd;
+    position: sticky;
+    top: 0;
+    background: #fff;
+  }
+  header h1 { font-size: 17px; margin: 0; }
+  main { max-width: 800px; margin: 0 auto; padding: 16px; }
+  button {
+    font: inherit;
+    padding: 8px 14px;
+    border: 1px solid #bbb;
+    border-radius: 6px;
+    background: #f5f5f5;
+    cursor: pointer;
+  }
+  button:active { background: #e8e8e8; }
+  input[type="password"], input[type="search"] {
+    font: inherit;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #bbb;
+    border-radius: 6px;
+  }
+  .login { max-width: 360px; margin: 12vh auto 0; }
+  .login form { display: flex; flex-direction: column; gap: 12px; }
+  .error { color: #c00; min-height: 1.6em; margin: 0; }
+  .note { color: #666; font-size: 14px; }
+  .controls { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 13px;
+    background: #fff;
+  }
+  .chip.active { background: #333; color: #fff; border-color: #333; }
+  .thread-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: #fff;
+    border: none;
+    border-bottom: 1px solid #eee;
+    border-radius: 0;
+    padding: 12px 4px;
+  }
+  .thread-title { font-size: 16px; font-weight: 600; }
+  .thread-meta { font-size: 13px; color: #777; margin-top: 2px; }
+  .post { border-bottom: 1px solid #eee; padding: 12px 0; }
+  .post-head { font-size: 13px; color: #777; margin-bottom: 4px; }
+  .post-body { white-space: pre-wrap; word-break: break-word; font-size: 15px; }
+  .quote { color: #5a7d2a; }
+  .back-row { margin-bottom: 8px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Thread Log</h1>
+  <button id="logout" type="button" hidden>パスワードを忘れる</button>
+</header>
+<main>
+  <section id="login-view" class="login" hidden>
+    <form id="login-form">
+      <label for="password">パスワード</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <p class="error" id="login-error"></p>
+      <button type="submit">開く</button>
+      <p class="note">入力したパスワードはこの端末に保存され、次回から自動で開きます。</p>
+    </form>
+  </section>
+
+  <section id="message-view" hidden>
+    <p id="message-text"></p>
+  </section>
+
+  <section id="list-view" hidden>
+    <div class="controls">
+      <input id="search" type="search" placeholder="タイトルで検索">
+      <div class="chips" id="tag-chips"></div>
+    </div>
+    <div id="thread-list"></div>
+    <p class="note" id="list-empty" hidden>該当するスレッドがありません。</p>
+  </section>
+
+  <section id="thread-view" hidden>
+    <div class="back-row"><button id="back" type="button">← 一覧に戻る</button></div>
+    <h2 id="thread-title"></h2>
+    <p class="thread-meta" id="thread-meta"></p>
+    <div id="posts"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+
+const STORAGE_KEY = "threadLogPassword";
+const PBKDF2_ITERATIONS = 310000;
+
+let saltB64 = null;
+let cryptoKey = null;
+let indexEntries = [];
+let activeTag = null; // null = all tags
+
+const $ = (id) => document.getElementById(id);
+
+function show(viewId) {
+  for (const id of ["login-view", "message-view", "list-view", "thread-view"]) {
+    $(id).hidden = id !== viewId;
+  }
+}
+
+function showMessage(text) {
+  $("message-text").textContent = text;
+  show("message-view");
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+async function deriveKey(password) {
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "PBKDF2",
+      salt: base64ToBytes(saltB64),
+      iterations: PBKDF2_ITERATIONS,
+      hash: "SHA-256",
+    },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"]
+  );
+}
+
+async function decryptJson(envelope, key) {
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: base64ToBytes(envelope.iv) },
+    key,
+    base64ToBytes(envelope.data)
+  );
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+async function fetchJson(path) {
+  const res = await fetch(path, { cache: "no-store" });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+function parseUpdated(value) {
+  if (!value) return 0;
+  const m = String(value).match(/(\d{4})\/(\d{2})\/(\d{2})[ ](\d{2}):(\d{2})(?::(\d{2}))?/);
+  if (m) {
+    return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime();
+  }
+  const t = Date.parse(value);
+  return Number.isFinite(t) ? t : 0;
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderChips() {
+  const tags = [...new Set(indexEntries.map((e) => e.tag).filter(Boolean))];
+  const wrap = $("tag-chips");
+  wrap.innerHTML = "";
+  const makeChip = (label, value) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip" + (activeTag === value ? " active" : "");
+    btn.textContent = label;
+    btn.addEventListener("click", () => {
+      activeTag = value;
+      renderChips();
+      renderList();
+    });
+    wrap.appendChild(btn);
+  };
+  makeChip("すべて", null);
+  for (const tag of tags) makeChip(tag, tag);
+}
+
+function renderList() {
+  const query = $("search").value.trim().toLowerCase();
+  const items = indexEntries
+    .filter((e) => activeTag === null || e.tag === activeTag)
+    .filter(
+      (e) =>
+        !query ||
+        (e.title || "").toLowerCase().includes(query) ||
+        (e.tag || "").toLowerCase().includes(query)
+    )
+    .sort((a, b) => parseUpdated(b.updated) - parseUpdated(a.updated));
+
+  const list = $("thread-list");
+  list.innerHTML = "";
+  $("list-empty").hidden = items.length > 0;
+
+  for (const entry of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "thread-item";
+    btn.innerHTML =
+      '<div class="thread-title">' + escapeHtml(entry.title || "(無題)") + "</div>" +
+      '<div class="thread-meta">' +
+      escapeHtml(entry.tag || "") +
+      " ・ " + escapeHtml(entry.resCount != null ? entry.resCount + "レス" : "") +
+      " ・ " + escapeHtml(entry.updated || "") +
+      "</div>";
+    btn.addEventListener("click", () => openThread(entry));
+    list.appendChild(btn);
+  }
+}
+
+async function openThread(entry) {
+  const envelope = await fetchJson("data/" + encodeURIComponent(entry.id) + ".json");
+  if (!envelope) {
+    showMessage("このスレッドのデータが見つかりませんでした。");
+    return;
+  }
+  let thread;
+  try {
+    thread = await decryptJson(envelope, cryptoKey);
+  } catch {
+    showMessage("このスレッドを復号できませんでした。");
+    return;
+  }
+  $("thread-title").textContent = thread.title || "(無題)";
+  $("thread-meta").textContent =
+    (thread.tag || "") + " ・ " + (thread.resCount != null ? thread.resCount + "レス" : "") +
+    " ・ " + (thread.updated || "");
+  const posts = $("posts");
+  posts.innerHTML = "";
+  for (const post of thread.posts || []) {
+    const div = document.createElement("div");
+    div.className = "post";
+    const bodyHtml = String(post.body || "")
+      .split("\n")
+      .map((line) =>
+        line.startsWith(">")
+          ? '<span class="quote">' + escapeHtml(line) + "</span>"
+          : escapeHtml(line)
+      )
+      .join("\n");
+    div.innerHTML =
+      '<div class="post-head">No.' + escapeHtml(post.no || "") +
+      (post.date ? " ・ " + escapeHtml(post.date) : "") + "</div>" +
+      '<div class="post-body">' + bodyHtml + "</div>";
+    posts.appendChild(div);
+  }
+  show("thread-view");
+  window.scrollTo(0, 0);
+}
+
+async function unlock(password) {
+  const key = await deriveKey(password);
+  const envelope = await fetchJson("data/index.json");
+  if (!envelope) {
+    // Meta exists but no index yet: treat as empty, still accept password.
+    cryptoKey = key;
+    indexEntries = [];
+    return true;
+  }
+  indexEntries = await decryptJson(envelope, key); // throws on wrong password
+  cryptoKey = key;
+  return true;
+}
+
+function enterList() {
+  $("logout").hidden = false;
+  renderChips();
+  renderList();
+  show("list-view");
+}
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const password = $("password").value;
+  $("login-error").textContent = "";
+  try {
+    await unlock(password);
+  } catch {
+    $("login-error").textContent = "パスワードが違います。";
+    return;
+  }
+  try {
+    localStorage.setItem(STORAGE_KEY, password);
+  } catch { /* storage unavailable; continue without remembering */ }
+  enterList();
+});
+
+$("logout").addEventListener("click", () => {
+  try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+  cryptoKey = null;
+  indexEntries = [];
+  activeTag = null;
+  $("password").value = "";
+  $("logout").hidden = true;
+  show("login-view");
+});
+
+$("back").addEventListener("click", () => show("list-view"));
+$("search").addEventListener("input", renderList);
+
+(async function init() {
+  const meta = await fetchJson("data/meta.json");
+  if (!meta || !meta.salt) {
+    showMessage("まだデータがありません。初回の収集が終わると、ここにスレッド一覧が表示されます。");
+    return;
+  }
+  saltB64 = meta.salt;
+  let saved = null;
+  try { saved = localStorage.getItem(STORAGE_KEY); } catch { /* ignore */ }
+  if (saved) {
+    try {
+      await unlock(saved);
+      enterList();
+      return;
+    } catch {
+      try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+    }
+  }
+  show("login-view");
+})();
+</script>
+</body>
+</html>
