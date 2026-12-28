@@ -6,14 +6,15 @@ The viewer decrypts in the browser; the password never leaves the device.
 
 ## Setup
 
-1. In the repository, go to **Settings → Secrets and variables → Actions**
-   and add a repository secret named `FUTABA_PASSWORD` with a long
-   passphrase as its value. The collector refuses to run without it, and
-   changing it later makes previously stored data unreadable.
+1. Scheduled collection runs on Cloudflare (daily, 05:17 JST), because
+   the source blocks GitHub Actions IPs. The Cloudflare Worker holds two
+   secrets: `FUTABA_PASSWORD` (the passphrase) and `GITHUB_TOKEN` (a
+   fine-grained token limited to this repository, Contents read/write).
+   Changing the passphrase later makes previously stored data unreadable.
 2. Enable GitHub Pages: **Settings → Pages → Deploy from a branch**,
    branch `main`, folder `/ (root)`.
-3. Run the **Collect** workflow once manually (Actions tab →
-   Collect → Run workflow), or wait for the schedule (every 6 hours).
+3. The **Collect** GitHub workflow is a manual fallback only
+   (`collect.mjs`); it is not scheduled.
 
 ## Notes
 

@@ -13,6 +13,7 @@ const ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(ROOT, 'data');
 const PBKDF2_ITERATIONS = 310000;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const PICKUP_MS = 10 * 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 30000;
 const FETCH_DELAY_MS = 1000;
 const USER_AGENT =
@@ -372,12 +373,13 @@ async function main() {
       const existing = byId.get(item.id);
       const listedUpdated = parseUpdated(item.updated);
       const storedUpdated = existing ? parseUpdated(existing.updated) : NaN;
-      // Only pick up threads updated within the retention window, so the
-      // first run does not backfill months of old threads from tag pages.
+      // Only pick up recently updated threads, so a run does not backfill
+      // months of old threads from tag pages. Window is wider than the
+      // weekly schedule + retention so nothing falls between runs.
       if (
         !existing &&
         Number.isFinite(listedUpdated) &&
-        listedUpdated < now.getTime() - RETENTION_MS
+        listedUpdated < now.getTime() - PICKUP_MS
       ) {
         continue;
       }
