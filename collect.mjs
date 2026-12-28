@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(ROOT, 'data');
-const PBKDF2_ITERATIONS = 310000;
+const PBKDF2_ITERATIONS = 100000;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const PICKUP_MS = 10 * 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 30000;

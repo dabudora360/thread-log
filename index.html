@@ -116,7 +116,9 @@
 "use strict";
 
 const STORAGE_KEY = "threadLogPassword";
-const PBKDF2_ITERATIONS = 310000;
+const PBKDF2_ITERATIONS = 100000;
+// Ciphertext lives in Cloudflare KV, served by the collector Worker.
+const DATA_BASE = "https://thread-log-collector.dabudora360.workers.dev/data/";
 
 let saltB64 = null;
 let cryptoKey = null;
@@ -251,7 +253,7 @@ function renderList() {
 }
 
 async function openThread(entry) {
-  const envelope = await fetchJson("data/" + encodeURIComponent(entry.id) + ".json");
+  const envelope = await fetchJson(DATA_BASE + encodeURIComponent(entry.id) + ".json");
   if (!envelope) {
     showMessage("このスレッドのデータが見つかりませんでした。");
     return;
@@ -292,7 +294,7 @@ async function openThread(entry) {
 
 async function unlock(password) {
   const key = await deriveKey(password);
-  const envelope = await fetchJson("data/index.json");
+  const envelope = await fetchJson(DATA_BASE + "index.json");
   if (!envelope) {
     // Meta exists but no index yet: treat as empty, still accept password.
     cryptoKey = key;
@@ -341,7 +343,7 @@ $("back").addEventListener("click", () => show("list-view"));
 $("search").addEventListener("input", renderList);
 
 (async function init() {
-  const meta = await fetchJson("data/meta.json");
+  const meta = await fetchJson(DATA_BASE + "meta.json");
   if (!meta || !meta.salt) {
     showMessage("まだデータがありません。初回の収集が終わると、ここにスレッド一覧が表示されます。");
     return;
