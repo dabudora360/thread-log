@@ -15,7 +15,8 @@ const PBKDF2_ITERATIONS = 310000;
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 30000;
 const FETCH_DELAY_MS = 1000;
-const USER_AGENT = 'thread-log-collector/1.0 (personal text archive)';
+const USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 // ---------------------------------------------------------------------------
 // HTML helpers
@@ -273,11 +274,24 @@ function decodeHtml(buffer, contentType) {
 
 async function fetchHtml(url) {
   const res = await fetch(url, {
-    headers: { 'User-Agent': USER_AGENT, Accept: 'text/html' },
+    headers: {
+      'User-Agent': USER_AGENT,
+      Accept:
+        'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'ja,en-US;q=0.8,en;q=0.6',
+    },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     redirect: 'follow',
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    const snippet = body
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 160);
+    throw new Error(`HTTP ${res.status} for ${url} :: ${snippet}`);
+  }
   const buffer = await res.arrayBuffer();
   return decodeHtml(buffer, res.headers.get('content-type'));
 }
